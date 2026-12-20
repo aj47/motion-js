@@ -1,0 +1,62 @@
+<!doctype html><meta charset="utf-8"><title>motion-js</title>
+<style>body{margin:0;background:#111;color:#ccc;font:13px system-ui}#ui{display:none;padding:8px;gap:8px;align-items:center}canvas{max-width:100vw;max-height:calc(100vh - 44px);display:block;margin:auto}input[type=range]{flex:1}</style>
+<div id="ui"><button id="play">play</button><input id="seek" type="range" min="0" value="0"><span id="lbl"></span></div>
+<script type="module">
+import { Muxer, ArrayBufferTarget } from "/kit/mp4-muxer.mjs";
+const q = new URLSearchParams(location.search), mode = q.get("mode") || "preview";
+const post = (path, body) => fetch(path, { method: "POST", body });
+try {
+  const S = (await import("/p/" + q.get("scene"))).default;
+  const W = S.width, H = S.height, FPS = S.fps || 30;
+  await Promise.all((S.fonts || []).map(async ([fam, url, weight = "400", style = "normal"]) => { const f = new FontFace(fam, `url(/p/${url})`, { weight, style }); await f.load(); document.fonts.add(f); }));
+  const env = {
+    width: W, height: H, fps: FPS,
+    image: async (url) => createImageBitmap(await (await fetch("/p/" + url)).blob()),
+    json: async (url) => (await fetch("/p/" + url)).json(),
+    canvas: (w = W, h = H) => new OffscreenCanvas(w, h),
+  };
+  if (S.setup) await S.setup(env);
+  const total = typeof S.frames === "function" ? S.frames(env) : S.frames;
+  const canvas = mode === "preview" ? document.body.appendChild(Object.assign(document.createElement("canvas"), { width: W, height: H })) : new OffscreenCanvas(W, H);
+  const ctx = canvas.getContext("2d", { alpha: false });
+  const drawAt = (f) => { ctx.save(); ctx.fillStyle = S.background || "#000"; ctx.fillRect(0, 0, W, H); S.draw(ctx, f, env); ctx.restore(); };
+
+  if (mode === "render") {
+    const from = +(q.get("from") ?? 0), to = +(q.get("to") ?? total);
+    const target = new ArrayBufferTarget();
+    const muxer = new Muxer({ target, video: { codec: "avc", width: W, height: H, frameRate: FPS }, fastStart: "in-memory" });
+    let err = null;
+    const enc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: (e) => (err = e) });
+    const level = W * H > 1920 * 1088 ? "640034" : "640028";
+    const cfg = { codec: "avc1." + level, width: W, height: H, bitrate: +(q.get("bitrate") || 16e6), framerate: FPS, hardwareAcceleration: "prefer-hardware", avc: { format: "avc" } };
+    if (!(await VideoEncoder.isConfigSupported(cfg)).supported) throw new Error("encoder config not supported: " + JSON.stringify(cfg));
+    enc.configure(cfg);
+    const t0 = performance.now();
+    for (let f = from; f < to; f++) {
+      drawAt(f);
+      const vf = new VideoFrame(canvas, { timestamp: Math.round(((f - from) * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
+      enc.encode(vf, { keyFrame: (f - from) % (FPS * 2) === 0 }); vf.close();
+      while (enc.encodeQueueSize > 8) await new Promise((r) => setTimeout(r, 0));
+      if (err) throw err;
+      if ((f - from) % 300 === 0) post("/progress", `${f - from}/${to - from}`);
+    }
+    await enc.flush(); muxer.finalize();
+    const s = (performance.now() - t0) / 1000;
+    await post("/video", target.buffer);
+    await post("/done", JSON.stringify({ frames: to - from, seconds: +s.toFixed(2), fps: +((to - from) / s).toFixed(1), width: W, height: H }));
+  } else if (mode === "stills") {
+    const frames = q.get("frames").split(",").map(Number);
+    for (const f of frames) { drawAt(f); await post(`/still?f=${f}`, await canvas.convertToBlob({ type: "image/png" })); }
+    await post("/done", JSON.stringify({ stills: frames.length }));
+  } else {
+    const ui = document.getElementById("ui"), seek = document.getElementById("seek"), lbl = document.getElementById("lbl"), btn = document.getElementById("play");
+    ui.style.display = "flex"; seek.max = total - 1;
+    let f = 0, playing = false, t0 = 0, f0 = 0;
+    const show = () => { drawAt(f); seek.value = f; lbl.textContent = `${f} / ${total} · ${(f / FPS).toFixed(2)} s`; };
+    seek.oninput = () => { playing = false; btn.textContent = "play"; f = +seek.value; show(); };
+    btn.onclick = () => { playing = !playing; btn.textContent = playing ? "pause" : "play"; t0 = performance.now(); f0 = f; };
+    const tick = (now) => { if (playing) { f = (f0 + Math.floor(((now - t0) / 1000) * FPS)) % total; show(); } requestAnimationFrame(tick); };
+    show(); requestAnimationFrame(tick);
+  }
+} catch (e) { await post("/done", JSON.stringify({ error: String((e && e.stack) || e) })); console.error(e); }
+</script>

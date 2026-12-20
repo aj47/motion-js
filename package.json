@@ -1,0 +1,17 @@
+{
+  "name": "motion-js",
+  "version": "0.1.0",
+  "description": "Motion graphics as plain JS canvas code, rendered by headless Chrome straight into the hardware H.264 encoder with WebCodecs.",
+  "type": "module",
+  "license": "MIT",
+  "bin": { "motion-js": "kit/render.js" },
+  "exports": { "./kit.js": "./kit/kit.js" },
+  "files": ["kit", "examples"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "example": "node kit/render.js examples scene.js render out/scene.mp4",
+    "example:3d": "node kit/render.js examples scene3d.js render out/scene3d.mp4",
+    "stills": "node kit/render.js examples scene.js stills out/stills 0,30,75,149"
+  },
+  "dependencies": { "mp4-muxer": "5.2.2" }
+}
