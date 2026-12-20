@@ -61,7 +61,7 @@ node kit/render.js <project-dir> <scene.js> stills out/stills 0,45,90,300
 node kit/render.js <project-dir> <scene.js> preview 4777     # scrub/play page in your browser
 ```
 
-The project dir is served at `/p/` and the kit at `/kit/`, so scene asset URLs are relative to the project dir. Each render uses a throwaway Chrome profile. Installed as a dependency, the renderer is also available as `npx motion-js`.
+The project dir is served at `/p/` and the kit at `/kit/`, so scene asset URLs are relative to the project dir. Each render uses a throwaway Chrome profile. To use it from another project, `npm install github:aj47/motion-js` and run `npx motion-js <project-dir> <scene.js> render out.mp4`.
 
 The output is video only. Add audio afterwards:
 

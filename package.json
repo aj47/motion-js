@@ -1,6 +1,7 @@
 {
   "name": "motion-js",
   "version": "0.1.0",
+  "private": true,
   "description": "Motion graphics as plain JS canvas code, rendered by headless Chrome straight into the hardware H.264 encoder with WebCodecs.",
   "type": "module",
   "license": "MIT",
