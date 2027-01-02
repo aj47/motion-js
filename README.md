@@ -69,6 +69,16 @@ The output is video only. Add audio afterwards:
 ffmpeg -i out/video.mp4 -i mix.wav -c:v copy -c:a aac -b:a 192k -shortest out/final.mp4
 ```
 
+## Transparent video
+
+Set `background: "transparent"` in the scene and render to a `.mov`:
+
+```sh
+node kit/render.js <project-dir> <scene.js> render out/overlay.mov
+```
+
+That writes ProRes 4444 with an alpha channel, ready to drop over footage in an editor. It needs `ffmpeg` on your PATH (or `FFMPEG=/path/to/ffmpeg`) and is slower than MP4, because frames are read back from the canvas and encoded on the CPU. `stills` PNGs are transparent too, and `preview` shows a checkerboard. Leaving `background` out still means black.
+
 ## Kit
 
 `kit/kit.js` is a small set of pure helpers:
@@ -90,7 +100,7 @@ three.js 0.186.1 is bundled at `/kit/vendor/three/three.module.js`. Make a `WebG
 
 ## Limits
 
-- No alpha output yet: H.264 has no transparency. Render on a solid colour and composite in your editor.
+- No alpha in `.mp4`: H.264 has no transparency, so a transparent scene comes out on black. Use `.mov` (see [Transparent video](#transparent-video)).
 - No audio in the scene: mix it with ffmpeg after rendering.
 - Hardware encoding needs a GPU Chrome can use. Sandboxes that block it (macOS VideoToolbox error `-12908`) make `render` fail.
 

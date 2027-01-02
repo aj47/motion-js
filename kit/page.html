@@ -18,10 +18,26 @@ try {
   if (S.setup) await S.setup(env);
   const total = typeof S.frames === "function" ? S.frames(env) : S.frames;
   const canvas = mode === "preview" ? document.body.appendChild(Object.assign(document.createElement("canvas"), { width: W, height: H })) : new OffscreenCanvas(W, H);
-  const ctx = canvas.getContext("2d", { alpha: false });
-  const drawAt = (f) => { ctx.save(); ctx.fillStyle = S.background || "#000"; ctx.fillRect(0, 0, W, H); S.draw(ctx, f, env); ctx.restore(); };
+  // background: "transparent" keeps the alpha channel, except in .mp4 (H.264 has none), which comes out on black.
+  const transparent = S.background === "transparent", mov = q.get("format") === "mov";
+  const ctx = canvas.getContext("2d", { alpha: transparent && (mode !== "render" || mov) });
+  if (transparent && mode === "preview") canvas.style.background = "repeating-conic-gradient(#555 0 25%, #333 0 50%) 0 0 / 32px 32px";
+  const drawAt = (f) => { ctx.save(); ctx.clearRect(0, 0, W, H); ctx.fillStyle = S.background || "#000"; ctx.fillRect(0, 0, W, H); S.draw(ctx, f, env); ctx.restore(); };
 
-  if (mode === "render") {
+  if (mode === "render" && mov) {
+    const from = +(q.get("from") ?? 0), to = +(q.get("to") ?? total), t0 = performance.now();
+    const send = async (path, body) => { const r = await post(path, body); if (!r.ok) throw new Error(await r.text()); };
+    await send("/mov/start", JSON.stringify({ width: W, height: H, fps: FPS }));
+    for (let f = from; f < to; f++) {
+      drawAt(f);
+      await send("/mov/frame", ctx.getImageData(0, 0, W, H).data); // straight (unpremultiplied) RGBA
+      if ((f - from) % 300 === 0) post("/progress", `${f - from}/${to - from}`);
+    }
+    await send("/mov/end");
+    const s = (performance.now() - t0) / 1000;
+    await post("/done", JSON.stringify({ frames: to - from, seconds: +s.toFixed(2), fps: +((to - from) / s).toFixed(1), width: W, height: H, alpha: transparent }));
+  } else if (mode === "render") {
+    if (transparent) post("/progress", 'warning: .mp4 has no transparency, rendering on black; use a .mov output to keep alpha');
     const from = +(q.get("from") ?? 0), to = +(q.get("to") ?? total);
     const target = new ArrayBufferTarget();
     const muxer = new Muxer({ target, video: { codec: "avc", width: W, height: H, frameRate: FPS }, fastStart: "in-memory" });

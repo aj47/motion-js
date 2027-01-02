@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // motion-js renderer: draws a raw JS canvas scene in headless Chrome and encodes it with WebCodecs
 // (hardware H.264, no screenshots, no ffmpeg in the loop). Video only; mux audio with ffmpeg afterwards.
+// A .mov output is ProRes 4444 instead, piped through ffmpeg; it keeps alpha when the scene's background is "transparent".
 //
-//   node render.js <project-dir> <scene.js> render <out.mp4> [--from N] [--to M] [--bitrate 16e6]
+//   node render.js <project-dir> <scene.js> render <out.mp4|out.mov> [--from N] [--to M] [--bitrate 16e6]
 //   node render.js <project-dir> <scene.js> stills <out-dir> <f1,f2,...>
 //   node render.js <project-dir> <scene.js> preview            (serves a scrub/play page; open the printed URL)
 //
@@ -29,12 +30,33 @@ const CHROME = process.env.CHROME || {
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".ttf": "font/ttf", ".otf": "font/otf", ".woff": "font/woff", ".woff2": "font/woff2", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".svg": "image/svg+xml", ".glb": "model/gltf-binary", ".wasm": "application/wasm" };
 
 const t0 = performance.now();
-let chrome, prof;
+let chrome, prof, mov;
+// ProRes 4444 encoder: raw RGBA frames on ffmpeg's stdin. `closed` resolves to an error message, or null on success.
+function startMov({ width, height, fps }) {
+  const ff = spawn(process.env.FFMPEG || "ffmpeg", ["-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${width}x${height}`, "-r", String(fps), "-i", "-",
+    "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuva444p10le", "-c:v", "prores_ks", "-profile:v", "4444", "-alpha_bits", "16", "-vendor", "apl0",
+    "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv", path.resolve(outArg)], { stdio: ["pipe", "ignore", "pipe"] });
+  let log = "";
+  ff.stderr.on("data", (d) => (log += d));
+  ff.stdin.on("error", () => {}); // a dead ffmpeg is reported through `closed`
+  const closed = new Promise((ok) => {
+    ff.on("error", (e) => ok(e.code === "ENOENT" ? ".mov output needs ffmpeg on your PATH (or set FFMPEG=/path/to/ffmpeg)" : String(e)));
+    ff.on("close", (code) => ok(code === 0 ? null : `ffmpeg failed (${code}): ${log.trim()}`));
+  });
+  return { ff, closed };
+}
+async function movStep(step, body) {
+  if (step === "start") { await mkdir(path.dirname(path.resolve(outArg)), { recursive: true }); mov = startMov(JSON.parse(body)); return null; }
+  if (step === "end") { mov.ff.stdin.end(); return mov.closed; }
+  return Promise.race([mov.closed, new Promise((ok) => mov.ff.stdin.write(body, (e) => { if (!e) ok(null); }))]);
+}
 const finished = new Promise((resolve) => {
   const srv = http.createServer(async (req, res) => {
     const u = new URL(req.url, "http://x");
     if (req.method === "POST") {
-      const bufs = []; for await (const c of req) bufs.push(c); const body = Buffer.concat(bufs); res.end("ok");
+      const bufs = []; for await (const c of req) bufs.push(c); const body = Buffer.concat(bufs);
+      if (u.pathname.startsWith("/mov/")) { const err = await movStep(u.pathname.slice(5), body); res.writeHead(err ? 500 : 200); res.end(err || "ok"); return; }
+      res.end("ok");
       if (u.pathname === "/video") { await mkdir(path.dirname(path.resolve(outArg)), { recursive: true }); await writeFile(outArg, body); }
       else if (u.pathname === "/still") { await mkdir(outArg, { recursive: true }); await writeFile(path.join(outArg, `frame-${String(u.searchParams.get("f")).padStart(5, "0")}.png`), body); }
       else if (u.pathname === "/progress") process.stderr.write(`  ${body}\n`);
@@ -46,7 +68,7 @@ const finished = new Promise((resolve) => {
     catch { res.writeHead(404); res.end(); }
   }).listen(mode === "preview" ? +(opt("port", outArg || 4777)) : 0, "127.0.0.1", async () => {
     const q = new URLSearchParams({ mode, scene });
-    if (mode === "render") { if (opt("from")) q.set("from", opt("from")); if (opt("to")) q.set("to", opt("to")); if (opt("bitrate")) q.set("bitrate", opt("bitrate")); }
+    if (mode === "render") { if (opt("from")) q.set("from", opt("from")); if (opt("to")) q.set("to", opt("to")); if (opt("bitrate")) q.set("bitrate", opt("bitrate")); if (/\.mov$/i.test(outArg || "")) q.set("format", "mov"); }
     if (mode === "stills") q.set("frames", rest[0]);
     const url = `http://127.0.0.1:${srv.address().port}/?${q}`;
     if (mode === "preview") { console.log(`preview: ${url}\n(Ctrl-C to stop; reload the page after editing the scene)`); return; }
@@ -55,6 +77,7 @@ const finished = new Promise((resolve) => {
   });
 });
 const r = await finished;
+if (r.error && mov) mov.ff.kill();
 if (chrome) { chrome.kill(); await new Promise((ok) => setTimeout(ok, 300)); }
 if (prof) await rm(prof, { recursive: true, force: true });
 if (r.error) { console.error(r.error); process.exit(1); }
