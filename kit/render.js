@@ -14,11 +14,12 @@ import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 
 const [proj, scene, mode = "render", outArg, ...rest] = process.argv.slice(2);
 if (!proj || !scene) { console.error("usage: render.js <project-dir> <scene.js> render|stills|preview <out> [...]"); process.exit(2); }
 const opt = (k, d) => { const i = rest.indexOf("--" + k); return i >= 0 ? rest[i + 1] : d; };
-const KIT = path.dirname(new URL(import.meta.url).pathname), PROJ = path.resolve(proj);
+const KIT = path.dirname(fileURLToPath(import.meta.url)), PROJ = path.resolve(proj);
 // mp4-muxer's ESM build, wherever npm put the package (this repo, or hoisted in a project that depends on it)
 let MUX = path.dirname(createRequire(import.meta.url).resolve("mp4-muxer"));
 while (path.basename(MUX) !== "mp4-muxer") MUX = path.dirname(MUX);
